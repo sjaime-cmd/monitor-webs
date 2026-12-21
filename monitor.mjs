@@ -1,5 +1,10 @@
 // Monitor de webs de clientes — Rotundo
 // Revisa cada web, y manda mail cuando una se cae (y cuando vuelve).
+// Opciones por sitio (en la lista de sitios):
+//   "ignoreReset": true    -> ignora cortes de conexión del servidor (webs que bloquean al monitor)
+//   "alertAfterMin": 20    -> no manda mail de caída hasta que la web lleve caída ese tiempo.
+//                             Si se recupera antes, no se manda ningún mail (ni caída ni recuperación).
+//                             El dashboard igual la muestra como caída durante ese lapso.
 import fs from 'node:fs';
 import nodemailer from 'nodemailer';
 
@@ -167,13 +172,22 @@ async function main() {
       if (st.fails >= CONFIRM_FAILS && st.status !== 'down') {
         st.status = 'down';
         st.since = st.firstFail;
+        st.alerted = false;             // todavía no se avisó por mail
+      }
+      // Avisar cuando lleva caída el tiempo mínimo del sitio (0 = en cuanto se confirma la caída)
+      const waitMs = (Number(site.alertAfterMin) || 0) * 60000;
+      if (st.status === 'down' && st.alerted === false && now - st.since >= waitMs) {
+        st.alerted = true;
         downs.push({ site, reason: res.reason, since: st.since, lastOk: st.lastOk, fails: st.fails });
       }
     } else {
       if (st.status === 'down') {
-        ups.push({ site, reason: st.reason, since: st.since, downMs: now - st.since, ms: res.ms });
+        // Solo avisamos la recuperación si antes avisamos la caída (estados viejos sin el campo cuentan como avisados)
+        if (st.alerted !== false) ups.push({ site, reason: st.reason, since: st.since, downMs: now - st.since, ms: res.ms });
+        else console.log(`      ${site.name}: se recuperó antes del tiempo de alerta (${fmtDur(now - st.since)}), sin mail`);
       }
       st.status = res.state; st.fails = 0; st.firstFail = null; st.since = null; st.reason = null; st.lastOk = now;
+      delete st.alerted;
     }
     state[site.id] = st;
     console.log(`${res.state.toUpperCase().padEnd(5)} ${String(res.ms).padStart(5)} ms  ${site.name}${res.reason ? ' — ' + res.reason : ''}`);
